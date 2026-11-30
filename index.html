@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Challenge Simulator</title>
+<style>
+:root{--bg:#f3f4f6;--card:#fff;--tx:#161a20;--mu:#667085;--bd:#e1e4e8;--ac:#1d4ed8;--up:#0a8a4a;--dn:#c62828;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#101318;--card:#181d24;--tx:#eceff3;--mu:#98a2b3;--bd:#272e38;--ac:#7aa2ff;--up:#37d07f;--dn:#ff7070}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:820px;padding:max(14px,env(safe-area-inset-top)) 14px 30px;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,Helvetica,Arial,sans-serif}
+h1{font-size:22px;margin:6px 0}h2{font-size:17px;margin:0 0 8px}p{margin:4px 0;color:var(--mu);font-size:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin:10px 0}.ov{overflow-x:auto}
+.tabs{display:flex;gap:6px;margin:10px 0}button{font:inherit;font-weight:600;padding:12px 6px;flex:1;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}button.on{background:var(--ac);color:var(--bg);border-color:var(--ac)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:7px 3px;border-bottom:1px solid var(--bd)}td:first-child,th:first-child{text-align:left}.up{color:var(--up)}.dn{color:var(--dn)}
+</style></head><body>
+<h1>Challenge Simulator</h1><p id="meta">Lade …</p>
+<p>Risiko pro Trade:</p><div class="tabs"><button data-r="0.25">0,25 %</button><button data-r="0.5" class="on">0,5 %</button><button data-r="1">1 %</button></div>
+<div id="main"></div>
+<script>
+const f=(n,d=0)=>Number(n).toLocaleString('de-DE',{maximumFractionDigits:d,minimumFractionDigits:d});
+let CH=null,risk='0.5';
+function render(){if(!CH)return'<div class="card"><p>challenge.json fehlt. Zuerst den Workflow „Challenge Simulator“ starten.</p></div>';
+ let h=`<div class="card"><h2>Regeln</h2><p>${CH.regeln}</p><p>${CH.hinweis}</p></div>`;
+ for(const T of CH.tfs)h+=`<div class="card ov"><h2>${T.tf}-Kerzen, ${f(T.jahre,1)} Jahre Daten</h2><table><tr><th>Variante</th><th>Trades</th><th>Train bestanden</th><th>Test bestanden</th><th>Test gescheitert</th><th>Tage</th></tr>`+T.rows.slice(0,8).map(r=>{const t=r.r[risk];return `<tr><td>${r.key}</td><td>${r.trades}</td><td>${f(t.train.pass)} %</td><td class="${t.test.pass>=30?'up':''}">${f(t.test.pass)} %</td><td class="${t.test.fail>=50?'dn':''}">${f(t.test.fail)} %</td><td>${t.test.med==null?'-':f(t.test.med)}</td></tr>`}).join('')+'</table></div>';
+ return h+'<p>Test = ungesehene Daten (letzte 40 %). „Tage“ = mittlere Dauer bis zum Bestehen. „Offen“ = weder bestanden noch gescheitert.</p>'}
+function draw(){document.querySelector('#main').innerHTML=render();document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.r==risk))}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{risk=b.dataset.r;draw()});
+(async()=>{try{CH=await(await fetch('challenge.json?'+Date.now())).json();document.querySelector('#meta').textContent='Stand: '+new Date(CH.datum).toLocaleString('de-AT')+' · Gebühren 0,08 % · reine Simulation, kein echtes Geld'}catch(e){document.querySelector('#meta').textContent=''}draw()})();
+</script></body></html>
