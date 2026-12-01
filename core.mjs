@@ -136,3 +136,77 @@ for (const nm of ['pullback', 'elliott']) {
   const g = STRATS[nm];
   STRATS[nm] = (c, P, i, p) => { const s = g(c, P, i, p); if (s) s.why = (nm == 'pullback' ? 'Pullback an die EMA21 im 1h-Trend' : 'Elliott: Welle 2 korrigiert 38-79 %, Ausbruch über das Hoch von Welle 1') + `, RSI ${Math.round(s.rsi)}, Stop ${s.k.toFixed(1)} ATR`; return s };
 }
+
+// ---- Quant-Familien: Kalman-Filter, adaptive Durchschnitte, Regime-Filter, Volatilität, Momentum ----
+const M = (P, k, fn) => ((P._m ??= {})[k] ??= fn());
+const cls = c => c.map(x => x.c);
+const kamaOf = (c, n) => {
+  const cl = cls(c), er = Array(cl.length).fill(0), k = [...cl];
+  for (let i = n; i < cl.length; i++) {
+    let v = 0; for (let j = i - n + 1; j <= i; j++) v += Math.abs(cl[j] - cl[j - 1]);
+    er[i] = v ? Math.abs(cl[i] - cl[i - n]) / v : 0; const sc = (er[i] * (2 / 3 - 2 / 31) + 2 / 31) ** 2; k[i] = k[i - 1] + sc * (cl[i] - k[i - 1]);
+  } return { k, er };
+};
+const abOf = (c, al) => { // Alpha-Beta-Filter = stationärer Kalman-Filter mit Level und Geschwindigkeit
+  const be = al * al / (2 - al), cl = cls(c), L = [...cl], V = Array(cl.length).fill(0);
+  for (let i = 1; i < cl.length; i++) { const pr = L[i - 1] + V[i - 1], r = cl[i] - pr; L[i] = pr + al * r; V[i] = V[i - 1] + be * r } return V;
+};
+const stOf = (c, P, m) => {
+  const n = c.length, d = Array(n).fill(0), fu = [], fl = [];
+  for (let i = 1; i < n; i++) {
+    const hl = (c[i].h + c[i].l) / 2, ub = hl + m * P.A[i], lb = hl - m * P.A[i];
+    fu[i] = (i == 1 || ub < fu[i - 1] || c[i - 1].c > fu[i - 1]) ? ub : fu[i - 1]; fl[i] = (i == 1 || lb > fl[i - 1] || c[i - 1].c < fl[i - 1]) ? lb : fl[i - 1];
+    d[i] = d[i - 1] || 1; if (d[i] == 1 && c[i].c < fl[i]) d[i] = -1; else if (d[i] == -1 && c[i].c > fu[i]) d[i] = 1;
+  } return d;
+};
+const vrOf = (c, q, W) => { // Lo-MacKinlay-Varianzverhältnis: > 1 = trendend, < 1 = Rücklauf
+  const cl = cls(c), n = cl.length, r1 = Array(n).fill(0), rq = Array(n).fill(0), vr = Array(n).fill(1);
+  for (let i = 1; i < n; i++) r1[i] = Math.log(cl[i] / cl[i - 1]); for (let i = q; i < n; i++) rq[i] = Math.log(cl[i] / cl[i - q]);
+  const pre = a => { const s = [0]; for (const v of a) s.push(s[s.length - 1] + v); return s };
+  const s1 = pre(r1), s2 = pre(r1.map(v => v * v)), t1 = pre(rq), t2 = pre(rq.map(v => v * v));
+  for (let i = W + q; i < n; i++) { const a = i - W + 1, m1 = (s1[i + 1] - s1[a]) / W, v1 = (s2[i + 1] - s2[a]) / W - m1 * m1, mq = (t1[i + 1] - t1[a]) / W, vq = (t2[i + 1] - t2[a]) / W - mq * mq; vr[i] = v1 > 0 ? vq / (q * v1) : 1 }
+  return vr;
+};
+const bwOf = c => { // Prozentrang der Bollinger-Bandbreite der letzten 120 Kerzen
+  const cl = cls(c), n = cl.length, bw = Array(n).fill(.5), pr = Array(n).fill(.5);
+  for (let i = 19; i < n; i++) { let m = 0; for (let j = i - 19; j <= i; j++) m += cl[j]; m /= 20; let v = 0; for (let j = i - 19; j <= i; j++) v += (cl[j] - m) ** 2; bw[i] = 4 * Math.sqrt(v / 20) / m }
+  for (let i = 139; i < n; i++) { let lo = 0; for (let j = i - 119; j <= i; j++) if (bw[j] <= bw[i]) lo++; pr[i] = lo / 120 } return pr;
+};
+const hl = (c, i, n) => { let h = -Infinity, l = Infinity; for (let k = i - n; k < i; k++) { h = Math.max(h, c[k].h); l = Math.min(l, c[k].l) } return [h, l] };
+STRATS.kama = (c, P, i, p) => {
+  if (i < p.n + 3) return null; const T = P.tr[i], a = P.A[i], x = c[i]; if (!T) return null; const { k, er } = M(P, 'k' + p.n, () => kamaOf(c, p.n));
+  if (T == 1 && c[i - 1].c <= k[i - 1] && x.c > k[i] && er[i] > p.er) return mkS(1, x, a, p, `Preis kreuzt über die adaptive KAMA-Linie (n=${p.n}), Trend-Effizienz ${er[i].toFixed(2)}, Trend aufwärts`, P, i);
+  if (T == -1 && c[i - 1].c >= k[i - 1] && x.c < k[i] && er[i] > p.er) return mkS(-1, x, a, p, `Preis kreuzt unter die adaptive KAMA-Linie (n=${p.n}), Trend-Effizienz ${er[i].toFixed(2)}, Trend abwärts`, P, i);
+  return null;
+};
+STRATS.kalman = (c, P, i, p) => {
+  if (i < 60) return null; const T = P.tr[i], a = P.A[i], x = c[i]; if (!T) return null; const V = M(P, 'ab' + p.alpha, () => abOf(c, p.alpha)), v = V[i] / a, w = V[i - 1] / a;
+  if (T == 1 && v > p.v && w <= p.v) return mkS(1, x, a, p, `Kalman-Filter: geschätzte Trendgeschwindigkeit steigt über ${p.v} ATR pro Kerze, Trend aufwärts`, P, i);
+  if (T == -1 && v < -p.v && w >= -p.v) return mkS(-1, x, a, p, `Kalman-Filter: geschätzte Trendgeschwindigkeit fällt unter -${p.v} ATR pro Kerze, Trend abwärts`, P, i);
+  return null;
+};
+STRATS.supertrend = (c, P, i, p) => {
+  if (i < 30) return null; const T = P.tr[i], a = P.A[i], x = c[i]; if (!T) return null; const d = M(P, 'st' + p.m, () => stOf(c, P, p.m));
+  if (T == 1 && d[i] == 1 && d[i - 1] == -1) return mkS(1, x, a, p, `Supertrend (${p.m}x ATR) dreht nach oben, Trend aufwärts`, P, i);
+  if (T == -1 && d[i] == -1 && d[i - 1] == 1) return mkS(-1, x, a, p, `Supertrend (${p.m}x ATR) dreht nach unten, Trend abwärts`, P, i);
+  return null;
+};
+STRATS.regime = (c, P, i, p) => {
+  if (i < p.n + 130) return null; const T = P.tr[i], a = P.A[i], x = c[i]; if (!T) return null; const vr = M(P, 'vr', () => vrOf(c, 8, 120))[i]; if (vr < p.vr) return null; const [h, l] = hl(c, i, p.n);
+  if (T == 1 && x.c > h) return mkS(1, x, a, p, `Ausbruch über das ${p.n}-Kerzen-Hoch im Trendregime (Varianzverhältnis ${vr.toFixed(2)})`, P, i);
+  if (T == -1 && x.c < l) return mkS(-1, x, a, p, `Ausbruch unter das ${p.n}-Kerzen-Tief im Trendregime (Varianzverhältnis ${vr.toFixed(2)})`, P, i);
+  return null;
+};
+STRATS.squeeze = (c, P, i, p) => {
+  if (i < 150) return null; const T = P.tr[i], a = P.A[i], x = c[i]; if (!T) return null; const pr = M(P, 'bw', () => bwOf(c)); if (pr[i - 1] > p.pct) return null; const [h, l] = hl(c, i, 20);
+  if (T == 1 && x.c > h) return mkS(1, x, a, p, `Ausbruch nach Volatilitäts-Squeeze (Bandbreite im untersten ${Math.round(p.pct * 100)} %), Trend aufwärts`, P, i);
+  if (T == -1 && x.c < l) return mkS(-1, x, a, p, `Ausbruch nach Volatilitäts-Squeeze (Bandbreite im untersten ${Math.round(p.pct * 100)} %), Trend abwärts`, P, i);
+  return null;
+};
+STRATS.tsmom = (c, P, i, p) => {
+  if (i < p.look + 3) return null; const T = P.tr[i], x = c[i]; if (!T) return null;
+  const z = k => (c[k].c / c[k - p.look].c - 1) / (P.A[k] / c[k].c * Math.sqrt(p.look)), a = P.A[i], z0 = z(i), z1 = z(i - 1);
+  if (T == 1 && z0 > p.z && z1 <= p.z) return mkS(1, x, a, p, `Zeitreihen-Momentum: ${p.look}-Kerzen-Rendite überschreitet ${p.z} Volatilitäten, Trend aufwärts`, P, i);
+  if (T == -1 && z0 < -p.z && z1 >= -p.z) return mkS(-1, x, a, p, `Zeitreihen-Momentum: ${p.look}-Kerzen-Rendite unterschreitet -${p.z} Volatilitäten, Trend abwärts`, P, i);
+  return null;
+};
