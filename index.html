@@ -15,12 +15,26 @@ table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:ta
 <script>
 const f=(n,d=0)=>Number(n).toLocaleString('de-DE',{maximumFractionDigits:d,minimumFractionDigits:d});
 let CH=null,risk='0.5';
+const S0=10000;
+function konto(ts,risk){ // ts: geschlossene Trades nach Ende sortiert; virtuelles Konto startet bei 10.000
+ let eq=0,maxP=0,breach=null,prev=S0;const pk={},days=new Set(),rows=[];
+ for(const x of ts){const d=Math.floor(x.xt/864e5);if(pk[d]==null)pk[d]=eq;const p=x.r*risk;eq+=p;pk[d]=Math.max(pk[d],eq);days.add(d);maxP=Math.max(maxP,p);
+  const st=eq<=-10?'Gesamtlimit':eq<=pk[d]-5?'Tageslimit':'ok',bal=S0*(1+eq/100);rows.push({t:x.xt,sym:x.sym,pnl:bal-prev,bal,st});prev=bal;
+  if(st!='ok'){breach={st,t:x.xt};break}}
+ const n=rows.length,bal=n?rows[n-1].bal:S0,b10=n>10?rows[n-11].bal:S0;
+ return{rows,bal,eq,days:days.size,breach,delta:bal-S0,trend:bal-b10,last:n?rows[n-1].pnl:0,share:eq>0?maxP/eq:0,dist:bal-S0*0.9,n}}
+function kcard(k,title){const c=v=>v>=0?'up':'dn',m=v=>f(v,0)+' $',a=v=>(v>0?'▲ +':v<0?'▼ ':'')+f(v,0)+' $';
+ const W=300,H=90,v=[S0,...k.rows.map(r=>r.bal)],mn=Math.min(9000,...v),mx=Math.max(11000,...v),y=q=>H-3-(q-mn)/((mx-mn)||1)*(H-6),ln=(q,col)=>`<line x1="0" x2="${W}" y1="${y(q)}" y2="${y(q)}" stroke="${col}" stroke-dasharray="3 3"/>`;
+ const svg=`<svg viewBox="0 0 ${W} ${H}">${ln(11000,'var(--up)')}${ln(9000,'var(--dn)')}${ln(10000,'var(--mu)')}<polyline fill="none" stroke="var(--ac)" stroke-width="2" points="${v.map((q,i)=>(i/Math.max(1,v.length-1)*W).toFixed(1)+','+y(q).toFixed(1)).join(' ')}"/></svg><small>grün = Ziel 11.000 $, rot = Verlustgrenze 9.000 $</small>`;
+ const stat=k.breach?`<b class="dn">Ausgeschieden: ${k.breach.st} am ${new Date(k.breach.t).toLocaleDateString('de-AT')}</b>`:'<b class="up">Noch im Regelrahmen</b>';
+ return `<div class="card ov"><h2>${title}</h2><p>${stat}</p><p>Stand: <b class="${c(k.delta)}">${m(k.bal)}</b> (${a(k.delta)} seit Start, ${k.n} Trades) · letzter Trade <b class="${c(k.last)}">${a(k.last)}</b> · letzte 10 Trades <b class="${c(k.trend)}">${a(k.trend)}</b> → ${k.trend>0?'verbessert':k.trend<0?'verschlechtert':'unverändert'}</p>${svg}<p>Abstand zur Verlustgrenze: ${m(Math.max(0,k.dist))} · Ziel Phase 1: ${f(Math.max(0,Math.min(100,k.eq*10)),0)} % erreicht · Handelstage ${k.days}/10 · größter Einzelgewinn ${f(k.share*100,0)} % des Gewinns (max. 40 %)</p><table><tr><th>Zeit</th><th>Markt</th><th>Ergebnis</th><th>Stand</th><th>Status</th></tr>${k.rows.slice(-12).reverse().map(r=>`<tr><td>${new Date(r.t).toLocaleDateString('de-AT')}</td><td>${(r.sym||'').replace('USDT','')}</td><td class="${c(r.pnl)}">${a(r.pnl)}</td><td>${m(r.bal)}</td><td class="${r.st=='ok'?'up':'dn'}">${r.st=='ok'?'ok':r.st}</td></tr>`).join('')}</table></div>`}
 function render(){if(!CH)return'<div class="card"><p>challenge.json fehlt. Zuerst den Workflow „Challenge Simulator“ starten.</p></div>';
  const P=v=>v==null?'-':f(v)+' %';
  let h=`<div class="card"><h2>Regeln</h2><p>${CH.regeln}</p><p>${CH.hinweis}</p></div>`;
  for(const T of CH.tfs){
   h+=`<div class="card ov"><h2>${T.tf}-Kerzen, ${f(T.jahre,1)} Jahre: Beste Varianten</h2><table><tr><th>Variante</th><th>Trades</th><th>Train bestanden</th><th>Test bestanden</th><th>Test gescheitert</th><th>Tage</th></tr>`+T.rows.slice(0,8).map(r=>{const t=r.r[risk];return `<tr><td>${r.key}</td><td>${r.trades}</td><td>${P(t.train.pass)}</td><td class="${t.test.pass>=30?'up':''}">${P(t.test.pass)}</td><td class="${t.test.fail>=50?'dn':''}">${P(t.test.fail)}</td><td>${t.test.med==null?'-':f(t.test.med)}</td></tr>`}).join('')+'</table></div>';
   h+=`<div class="card ov"><h2>${T.tf}: Strategie-Familien im Vergleich (0,5 %)</h2><table><tr><th>Familie</th><th>Train</th><th>Test bestanden</th><th>Test gescheitert</th></tr>`+T.fam.map(r=>`<tr><td>${r.fam}</td><td>${P(r.tr.pass)}</td><td class="${r.te.pass>=30?'up':''}">${P(r.te.pass)}</td><td class="${r.te.fail>=50?'dn':''}">${P(r.te.fail)}</td></tr>`).join('')+'</table></div>';
+  if(T.years&&T.years[0]&&T.years[0].last)h+=kcard(konto(T.years[0].last,+risk),`${T.tf}: Virtuelles Konto 10.000 $ mit den letzten 40 Trades von ${T.years[0].key}`);
   for(const Y of (T.years||[]))h+=`<div class="card ov"><h2>${T.tf} pro Jahr: ${Y.key}</h2><table><tr><th>Jahr</th><th>Trades</th><th>Ø R</th><th>PF</th><th>bestanden</th><th>gescheitert</th></tr>`+Y.list.map(y=>`<tr><td>${y.y}</td><td>${y.n}</td><td class="${y.avg>=0?'up':'dn'}">${f(y.avg,2)}</td><td>${f(y.pf,2)}</td><td>${P(y.pass)}</td><td class="${y.fail>=50?'dn':''}">${P(y.fail)}</td></tr>`).join('')+'</table></div>'}
  return h+'<p>Test = ungesehene Daten (letzte 40 %). „Tage“ = mittlere Dauer bis zum Bestehen. Jahre mit negativem Ø R zeigen, wo die Strategie nicht funktioniert (z. B. 2022).</p>'}
 function draw(){document.querySelector('#main').innerHTML=render();document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.r==risk))}
